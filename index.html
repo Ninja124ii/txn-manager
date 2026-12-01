@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>My Transactions</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="import.css">
 </head>
 <body>
   <header><h1>My Transactions</h1></header>
@@ -32,7 +33,12 @@
 
     <section id="page-import" class="page">
       <h2>PDF Import</h2>
-      <div class="card">Coming in Stage 2.</div>
+      <div class="card">
+        <input type="file" id="import-file" accept="application/pdf">
+        <p id="import-status">Choose a statement PDF. It is read on this phone only.</p>
+        <p class="small">Preview only for now. Saving comes in the next step.</p>
+      </div>
+      <div id="import-results"></div>
     </section>
 
     <section id="page-categories" class="page">
@@ -60,7 +66,10 @@
     <button data-page="memory">Memory</button>
   </nav>
 
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="db.js"></script>
+  <script src="parser.js"></script>
+  <script src="import.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
