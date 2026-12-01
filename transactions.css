@@ -21,6 +21,12 @@
   overflow: hidden;
 }
 
+.cat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .cat-chip {
   border: 1px solid #1f4e79;
   background: #e8f1fa;
@@ -37,6 +43,24 @@
   color: #5b6773;
 }
 
+.tag {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 20px;
+}
+.tag-suggested {
+  background: #fff3e6;
+  color: #a05a00;
+  border: 1px solid #d98200;
+}
+.tag-auto {
+  background: #e6f4ec;
+  color: #2e8b57;
+  border: 1px solid #2e8b57;
+}
+.why { margin-bottom: 6px; }
+.example { font-size: 0.8rem; color: #5b6773; margin-top: 12px; text-transform: uppercase; }
+
 .sheet-overlay {
   position: fixed;
   inset: 0;
@@ -48,7 +72,7 @@
 .sheet {
   background: #fff;
   width: 100%;
-  max-height: 75vh;
+  max-height: 80vh;
   overflow-y: auto;
   border-radius: 16px 16px 0 0;
   padding: 16px;
