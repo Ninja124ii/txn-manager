@@ -17,12 +17,52 @@ h3 { margin: 6px 0 8px; font-size: 1rem; }
   border-left: 4px solid #2e8b57;
 }
 .txn-review { border-left-color: #d98200; }
+.txn-dup { border-left-color: #9aa5b1; opacity: 0.75; }
+.txn-possible { border-left-color: #2f6fb3; }
 .txn-top { display: flex; justify-content: space-between; font-weight: bold; }
 .txn-debit { color: #c0392b; }
 .txn-credit { color: #2e8b57; }
 .txn-desc { font-size: 0.85rem; word-break: break-all; margin: 6px 0; }
-.txn-meta { font-size: 0.8rem; color: #5b6773; }
+.txn-meta { font-size: 0.8rem; color: #5b6773; margin-top: 3px; }
 .txn-flag { font-size: 0.8rem; color: #a05a00; margin-top: 4px; }
+
+.chip {
+  display: inline-block;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 20px;
+  background: #e8f1fa;
+  color: #1f4e79;
+  margin-top: 4px;
+}
+
+.btn {
+  width: 100%;
+  padding: 14px;
+  font-size: 1rem;
+  border: none;
+  border-radius: 10px;
+  background: #1f4e79;
+  color: #fff;
+  margin-top: 10px;
+}
+.btn:disabled { background: #aeb8c2; }
+.btn-small {
+  width: auto;
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  background: #c0392b;
+  margin-top: 8px;
+}
+
+.check-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 0.9rem;
+}
+.check-row input { width: 20px; height: 20px; }
 
 details { margin-bottom: 12px; }
 summary { font-weight: bold; padding: 8px 0; }
