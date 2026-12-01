@@ -1,4 +1,4 @@
-// transactions.js - list, search, filter and categorise transactions
+// transactions.js - list, search, filter, categorise (by hand and automatically)
 (function () {
   const root = document.getElementById('transactions-root');
   if (!root) return;
@@ -9,7 +9,10 @@
   let allTxns = [];
   let categories = [];
   let visible = PAGE_SIZE;
-  const state = { search: '', from: '', to: '', category: 'all', type: 'all', merchant: '', reviewOnly: false };
+  const state = {
+    search: '', from: '', to: '', category: 'all',
+    type: 'all', status: 'all', merchant: '', reviewOnly: false
+  };
 
   // Safe element builder (text only, never runs as code)
   function el(tag, cls, text) {
@@ -32,6 +35,14 @@
       return parts[2] + ' ' + MONTH_NAMES[+parts[1] - 1] + ' ' + parts[0];
     }
     return t.dateText || '?';
+  }
+
+  function waitFor(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Cancelled'));
+    });
   }
 
   // ---------- Loading data ----------
@@ -70,7 +81,12 @@
     return c.name;
   }
 
-  // ---------- Saving a category choice ----------
+  // Like catLabel, but null when the category no longer exists
+  function catNameOrNull(id) {
+    return categories.some(c => c.id === id) ? catLabel(id) : null;
+  }
+
+  // ---------- Saving category choices ----------
   async function applyCategory(list, newId, source) {
     const db = await openDB();
     const tx = db.transaction(['transactions', 'corrections'], 'readwrite');
@@ -87,6 +103,9 @@
         rec.categoryId = newId;
         rec.categorySource = newId == null ? null : source;
         rec.categorizedAt = newId == null ? null : now;
+        rec.categoryReason = null;
+        rec.categoryConfidence = null;
+        rec.autoBatchId = null;
         store.put(rec);
         corr.add({
           transactionId: rec.id,
@@ -104,15 +123,14 @@
       };
     });
 
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error('Cancelled'));
-    });
+    await waitFor(tx);
 
     list.forEach(t => {
       t.categoryId = newId;
       t.categorySource = newId == null ? null : source;
+      t.categoryReason = null;
+      t.categoryConfidence = null;
+      t.autoBatchId = null;
     });
   }
 
@@ -130,6 +148,203 @@
       t.counterparty + '" to ' + catLabel(newId) + '?\n\nYou can still change any of them later.'
     );
     if (ok) await applyCategory(others, newId, 'manual-bulk');
+  }
+
+  // You confirm a suggestion: it now counts as your own decision
+  async function acceptSuggestion(t) {
+    const db = await openDB();
+    const tx = db.transaction(['transactions', 'corrections'], 'readwrite');
+    const store = tx.objectStore('transactions');
+    const corr = tx.objectStore('corrections');
+    const now = new Date().toISOString();
+    const g = store.get(t.id);
+    g.onsuccess = () => {
+      const rec = g.result;
+      if (!rec) return;
+      rec.categorySource = 'manual-accepted';
+      store.put(rec);
+      corr.add({
+        transactionId: rec.id,
+        date: rec.date,
+        description: rec.description,
+        counterparty: rec.counterparty || null,
+        mode: rec.mode || null,
+        direction: rec.direction,
+        amountPaise: rec.amountPaise,
+        fromCategoryId: rec.categoryId,
+        toCategoryId: rec.categoryId,
+        source: 'accepted',
+        at: now
+      });
+    };
+    await waitFor(tx);
+    t.categorySource = 'manual-accepted';
+  }
+
+  // ---------- Automatic categorising ----------
+  async function applyAuto(results) {
+    const items = results.high.map(r => ({ txn: r.txn, s: r.suggestion, source: 'auto-high' }))
+      .concat(results.medium.map(r => ({ txn: r.txn, s: r.suggestion, source: 'auto-suggested' })));
+    if (!items.length) return;
+
+    const db = await openDB();
+    const tx = db.transaction(['transactions', 'settings'], 'readwrite');
+    const store = tx.objectStore('transactions');
+    const batchId = Date.now();
+    const now = new Date().toISOString();
+
+    items.forEach(it => {
+      const g = store.get(it.txn.id);
+      g.onsuccess = () => {
+        const rec = g.result;
+        if (!rec || rec.categoryId != null) return; // never overwrite your choices
+        rec.categoryId = it.s.categoryId;
+        rec.categorySource = it.source;
+        rec.categoryReason = it.s.reason;
+        rec.categoryConfidence = it.s.level;
+        rec.autoBatchId = batchId;
+        rec.categorizedAt = now;
+        store.put(rec);
+      };
+    });
+    tx.objectStore('settings').put({ key: 'lastAutoBatch', batchId: batchId, at: now, count: items.length });
+
+    await waitFor(tx);
+
+    items.forEach(it => {
+      it.txn.categoryId = it.s.categoryId;
+      it.txn.categorySource = it.source;
+      it.txn.categoryReason = it.s.reason;
+      it.txn.categoryConfidence = it.s.level;
+      it.txn.autoBatchId = batchId;
+      it.txn.categorizedAt = now;
+    });
+  }
+
+  function isAutoSource(src) {
+    return String(src || '').indexOf('auto') === 0;
+  }
+
+  async function undoLastAuto() {
+    try {
+      const db = await openDB();
+      const setting = await reqToPromise(db.transaction('settings').objectStore('settings').get('lastAutoBatch'));
+      if (!setting) {
+        say('There is no auto-categorization to undo.');
+        return;
+      }
+      const affected = allTxns.filter(t => t.autoBatchId === setting.batchId && isAutoSource(t.categorySource));
+
+      if (affected.length) {
+        const ok = window.confirm(
+          'Undo the last auto-categorization?\n\n' + affected.length +
+          ' transaction(s) the app categorized will go back to Uncategorized. ' +
+          'Anything you changed or accepted yourself stays as it is.'
+        );
+        if (!ok) return;
+      }
+
+      const tx = db.transaction(['transactions', 'settings'], 'readwrite');
+      const store = tx.objectStore('transactions');
+      affected.forEach(t => {
+        const g = store.get(t.id);
+        g.onsuccess = () => {
+          const rec = g.result;
+          if (!rec || rec.autoBatchId !== setting.batchId || !isAutoSource(rec.categorySource)) return;
+          rec.categoryId = null;
+          rec.categorySource = null;
+          rec.categoryReason = null;
+          rec.categoryConfidence = null;
+          rec.autoBatchId = null;
+          rec.categorizedAt = null;
+          store.put(rec);
+        };
+      });
+      tx.objectStore('settings').delete('lastAutoBatch');
+      await waitFor(tx);
+
+      affected.forEach(t => {
+        t.categoryId = null;
+        t.categorySource = null;
+        t.categoryReason = null;
+        t.categoryConfidence = null;
+        t.autoBatchId = null;
+        t.categorizedAt = null;
+      });
+      say(affected.length
+        ? 'Undone: ' + affected.length + ' transaction(s) are uncategorized again.'
+        : 'Nothing left to undo (you already changed those yourself).');
+      renderList();
+    } catch (err) {
+      say('Could not undo: ' + err.message);
+    }
+  }
+
+  function startAutoCategorize() {
+    if (!categories.length) {
+      say('Create some categories first (Categories tab).');
+      return;
+    }
+    const results = categorizeAll(allTxns, catNameOrNull, formatINR);
+    const total = results.high.length + results.medium.length + results.low.length;
+    if (!total) {
+      say('Every transaction already has a category.');
+      return;
+    }
+    openAutoPreview(results);
+  }
+
+  function openAutoPreview(results) {
+    const overlay = el('div', 'sheet-overlay');
+    const sheet = el('div', 'sheet');
+    sheet.appendChild(el('h3', null, 'Auto-categorize preview'));
+    sheet.appendChild(summaryRow('High (set automatically)', String(results.high.length)));
+    sheet.appendChild(summaryRow('Medium (suggested, you review)', String(results.medium.length)));
+    sheet.appendChild(summaryRow('Low (left for you)', String(results.low.length)));
+
+    function examples(title, arr) {
+      if (!arr.length) return;
+      sheet.appendChild(el('div', 'example', title));
+      arr.slice(0, 3).forEach(r => {
+        const name = r.txn.counterparty || r.txn.mode || 'Transaction';
+        const target = r.suggestion.categoryId != null ? ' → ' + catLabel(r.suggestion.categoryId) : '';
+        sheet.appendChild(el('div', 'txn-title', name + target));
+        sheet.appendChild(el('div', 'txn-meta', r.suggestion.reason));
+      });
+    }
+    examples('Examples: high', results.high);
+    examples('Examples: medium', results.medium);
+    examples('Examples: low', results.low);
+
+    const n = results.high.length + results.medium.length;
+    if (n === 0) {
+      sheet.appendChild(el('p', 'small',
+        'Not enough history yet. Categorize more transactions by hand, especially merchants that repeat, then try again.'));
+    }
+    const apply = el('button', 'btn', n === 0 ? 'Nothing to apply' : 'Apply ' + n + ' change' + (n === 1 ? '' : 's'));
+    apply.disabled = n === 0;
+    apply.addEventListener('click', async () => {
+      overlay.remove();
+      try {
+        await applyAuto(results);
+        say('Done: ' + results.high.length + ' set automatically, ' + results.medium.length +
+          ' suggested for review. Use More filters, then Status, then Suggested, to review them.');
+        renderList();
+      } catch (err) {
+        say('Could not apply: ' + err.message);
+      }
+    });
+    sheet.appendChild(apply);
+
+    const cancel = el('button', 'btn-link', 'Cancel');
+    cancel.addEventListener('click', () => overlay.remove());
+    sheet.appendChild(cancel);
+
+    overlay.appendChild(sheet);
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
   }
 
   // ---------- Page layout ----------
@@ -159,6 +374,16 @@
     return s;
   }
 
+  // Auto-categorize tools
+  const toolCard = el('div', 'card');
+  toolCard.appendChild(el('h3', null, 'Auto-categorize'));
+  toolCard.appendChild(el('p', 'small',
+    'Uses only your own past choices and your own categories. You see a preview before anything changes.'));
+  const autoBtn = el('button', 'btn', 'Auto-categorize uncategorized');
+  const undoBtn = el('button', 'btn-link danger', 'Undo last auto-categorize');
+  toolCard.appendChild(autoBtn);
+  toolCard.appendChild(undoBtn);
+
   const searchInput = makeInput('search');
   searchInput.placeholder = 'Search description, merchant or reference';
 
@@ -166,8 +391,14 @@
   const toInput = makeInput('date');
   const typeSelect = makeSelect([['all', 'All'], ['debit', 'Withdrawals'], ['credit', 'Deposits']]);
   const catSelect = makeSelect([['all', 'All categories']]);
+  const statusSelect = makeSelect([
+    ['all', 'Any status'],
+    ['suggested', 'Suggested (review)'],
+    ['auto', 'Auto-assigned'],
+    ['manual', 'Set by me']
+  ]);
   const merchantInput = makeInput('text');
-  merchantInput.placeholder = 'Type part of a merchant name';
+  merchantInput.placeholder = 'Part of a merchant name';
   merchantInput.setAttribute('list', 'merchant-list');
   const merchantList = document.createElement('datalist');
   merchantList.id = 'merchant-list';
@@ -185,11 +416,12 @@
   grid.appendChild(field('To date', toInput));
   grid.appendChild(field('Type', typeSelect));
   grid.appendChild(field('Category', catSelect));
+  grid.appendChild(field('Status', statusSelect));
+  grid.appendChild(field('Merchant', merchantInput));
 
   const moreBox = el('details', 'filters');
   moreBox.appendChild(el('summary', null, 'More filters'));
   moreBox.appendChild(grid);
-  moreBox.appendChild(field('Merchant', merchantInput));
   moreBox.appendChild(merchantList);
   moreBox.appendChild(reviewRow);
   moreBox.appendChild(clearBtn);
@@ -203,6 +435,7 @@
   const listEl = el('div', 'txn-list');
   const moreWrap = el('div');
 
+  root.appendChild(toolCard);
   root.appendChild(searchCard);
   root.appendChild(summaryEl);
   root.appendChild(statusEl);
@@ -272,6 +505,12 @@
       if (uncategorizedOnly && t.categoryId != null) return false;
       if (catSet && !catSet.has(t.categoryId)) return false;
       if (f.reviewOnly && !t.needsReview) return false;
+      if (f.status !== 'all') {
+        const src = t.categorySource || '';
+        if (f.status === 'suggested' && src !== 'auto-suggested') return false;
+        if (f.status === 'auto' && src !== 'auto-high') return false;
+        if (f.status === 'manual' && TRUSTED_SOURCES.indexOf(src) === -1) return false;
+      }
       if (merch && (t.counterparty || '').toLowerCase().indexOf(merch) === -1) return false;
       for (const w of words) {
         if (t._hay.indexOf(w) === -1) return false;
@@ -328,135 +567,4 @@
     }
   }
 
-  // ---------- Showing the list ----------
-  function txnCard(t) {
-    const card = el('div', 'txn' + (t.needsReview ? ' txn-review' : ''));
-
-    const top = el('div', 'txn-top');
-    top.appendChild(el('span', null, formatDate(t)));
-    const sign = t.direction === 'debit' ? '−' : (t.direction === 'credit' ? '+' : '?');
-    const cls = t.direction === 'debit' ? 'txn-debit' : (t.direction === 'credit' ? 'txn-credit' : '');
-    top.appendChild(el('span', cls, sign + formatINR(t.amountPaise)));
-    card.appendChild(top);
-
-    card.appendChild(el('div', 'txn-title', t.counterparty || t.mode || 'Transaction'));
-    card.appendChild(el('div', 'txn-desc clamp', t.description));
-
-    const catBtn = el('button', 'cat-chip' + (t.categoryId == null ? ' cat-none' : ''), catLabel(t.categoryId));
-    catBtn.addEventListener('click', () => openPicker(t));
-    card.appendChild(catBtn);
-
-    const det = el('details');
-    det.appendChild(el('summary', null, 'Original details'));
-    (t.rawLines || []).forEach(l => det.appendChild(el('div', 'raw-line', l)));
-    if (t.reference) det.appendChild(el('div', 'txn-meta', 'Reference: ' + t.reference));
-    det.appendChild(el('div', 'txn-meta', 'Balance after: ' + formatINR(t.balancePaise)));
-    (t.flags || []).forEach(f => det.appendChild(el('div', 'txn-flag', '⚠️ ' + f)));
-    card.appendChild(det);
-
-    return card;
-  }
-
-  function summaryRow(label, value) {
-    const r = el('div', 'summary-row');
-    r.appendChild(el('span', null, label));
-    r.appendChild(el('b', null, value));
-    return r;
-  }
-
-  function renderList() {
-    const filtered = applyFilters();
-
-    let debit = 0;
-    let credit = 0;
-    filtered.forEach(t => {
-      if (t.direction === 'debit') debit += t.amountPaise;
-      if (t.direction === 'credit') credit += t.amountPaise;
-    });
-
-    summaryEl.replaceChildren();
-    summaryEl.appendChild(summaryRow('Showing', filtered.length + ' of ' + allTxns.length));
-    summaryEl.appendChild(summaryRow('Withdrawals', formatINR(debit)));
-    summaryEl.appendChild(summaryRow('Deposits', formatINR(credit)));
-
-    listEl.replaceChildren();
-    moreWrap.replaceChildren();
-
-    if (!allTxns.length) {
-      listEl.appendChild(el('div', 'card note', 'No transactions yet. Import a statement first.'));
-      return;
-    }
-    if (!filtered.length) {
-      listEl.appendChild(el('div', 'card note', 'No transactions match these filters.'));
-      return;
-    }
-
-    filtered.slice(0, visible).forEach(t => listEl.appendChild(txnCard(t)));
-
-    if (filtered.length > visible) {
-      const btn = el('button', 'btn', 'Show more (' + (filtered.length - visible) + ' left)');
-      btn.addEventListener('click', () => {
-        visible += PAGE_SIZE;
-        renderList();
-      });
-      moreWrap.appendChild(btn);
-    }
-  }
-
-  // ---------- Wiring ----------
-  function onFilterChange() {
-    state.from = fromInput.value;
-    state.to = toInput.value;
-    state.type = typeSelect.value;
-    state.category = catSelect.value;
-    state.merchant = merchantInput.value;
-    state.reviewOnly = reviewBox.checked;
-    visible = PAGE_SIZE;
-    renderList();
-  }
-
-  let timer = null;
-  searchInput.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      state.search = searchInput.value;
-      visible = PAGE_SIZE;
-      renderList();
-    }, 200);
-  });
-  merchantInput.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(onFilterChange, 200);
-  });
-  [fromInput, toInput, typeSelect, catSelect].forEach(c => c.addEventListener('change', onFilterChange));
-  reviewBox.addEventListener('change', onFilterChange);
-
-  clearBtn.addEventListener('click', () => {
-    searchInput.value = '';
-    fromInput.value = '';
-    toInput.value = '';
-    typeSelect.value = 'all';
-    catSelect.value = 'all';
-    merchantInput.value = '';
-    reviewBox.checked = false;
-    state.search = '';
-    onFilterChange();
-  });
-
-  async function loadAndRender() {
-    try {
-      await loadData();
-      fillCategorySelect();
-      fillMerchantList();
-      renderList();
-    } catch (err) {
-      say('Could not load transactions: ' + err.message);
-    }
-  }
-
-  // Refresh whenever you open the Txns tab (new imports, changed categories)
-  const navBtn = document.querySelector('#bottom-nav button[data-page="transactions"]');
-  if (navBtn) navBtn.addEventListener('click', () => { loadAndRender(); });
-
-  loadAndRender();
-})();
+  // ---------- Sh
