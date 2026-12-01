@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Raw Text Viewer</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    #output {
+      width: 100%;
+      font-family: monospace;
+      font-size: 12px;
+      white-space: pre;
+      margin-top: 10px;
+    }
+    #page-select, #copy-btn { font-size: 1rem; padding: 6px; margin: 6px 6px 6px 0; }
+  </style>
+</head>
+<body>
+  <header><h1>Raw Text Viewer (test tool)</h1></header>
+  <main>
+    <div class="card note">
+      Your PDF is read inside this browser only. Nothing is uploaded.
+    </div>
+    <div class="card">
+      <input type="file" id="pdf-file" accept="application/pdf">
+      <p id="status">No file chosen.</p>
+      <label>Page: <select id="page-select"></select></label>
+      <button id="copy-btn">Copy this page</button>
+      <textarea id="output" readonly rows="22"></textarea>
+    </div>
+    <p><a href="index.html">← Back to app</a></p>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="rawtext.js"></script>
+</body>
+</html>
