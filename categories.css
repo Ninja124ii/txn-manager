@@ -1,0 +1,33 @@
+.text-input {
+  width: 100%;
+  padding: 12px;
+  font-size: 1rem;
+  border: 1px solid #c9d1d9;
+  border-radius: 8px;
+}
+
+.cat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.cat-actions {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.btn-link {
+  background: none;
+  border: none;
+  color: #1f4e79;
+  font-size: 0.9rem;
+  padding: 6px 0;
+}
+.btn-link.danger { color: #c0392b; }
+
+.cat-sub {
+  margin: 10px 0 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid #d5dbe1;
+}
