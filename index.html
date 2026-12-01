@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Transactions</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><h1>My Transactions</h1></header>
+
+  <main>
+    <section id="page-dashboard" class="page active">
+      <h2>Dashboard</h2>
+      <div class="card">
+        <p><b>Database:</b> <span id="db-status">Checking...</span></p>
+        <p><b>Persistent storage:</b> <span id="persist-status">Checking...</span></p>
+        <p><b>Transactions saved:</b> <span id="count-transactions">0</span></p>
+        <p><b>Categories:</b> <span id="count-categories">0</span></p>
+        <p><b>Learned rules:</b> <span id="count-rules">0</span></p>
+      </div>
+      <div class="card note">
+        Your financial data stays inside this browser on this phone.
+        GitHub only holds the website code.
+      </div>
+    </section>
+
+    <section id="page-transactions" class="page">
+      <h2>Transactions</h2>
+      <div class="card">Coming in Stage 3.</div>
+    </section>
+
+    <section id="page-import" class="page">
+      <h2>PDF Import</h2>
+      <div class="card">Coming in Stage 2.</div>
+    </section>
+
+    <section id="page-categories" class="page">
+      <h2>Categories</h2>
+      <div class="card">Coming in Stage 3.</div>
+    </section>
+
+    <section id="page-ai" class="page">
+      <h2>AI Agent</h2>
+      <div class="card">Coming in Stage 6.</div>
+    </section>
+
+    <section id="page-memory" class="page">
+      <h2>Memory</h2>
+      <div class="card">Coming in Stage 5.</div>
+    </section>
+  </main>
+
+  <nav id="bottom-nav">
+    <button data-page="dashboard" class="active">Home</button>
+    <button data-page="transactions">Txns</button>
+    <button data-page="import">Import</button>
+    <button data-page="categories">Categories</button>
+    <button data-page="ai">AI</button>
+    <button data-page="memory">Memory</button>
+  </nav>
+
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
